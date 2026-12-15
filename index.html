@@ -181,19 +181,43 @@
     return br*(cfg.size/colsInBox)+bc;
   }
 
-  /* ---------- 求解器（回溯 + 唯一解计数） ---------- */
-  function solveGrid(grid, cfg, countOnly){
-    // 找空
-    let empty=null;
-    for(let r=0;r<cfg.size;r++) for(let c=0;c<cfg.size;c++) if(grid[r][c]===0){ empty=[r,c]; break; }
-    if(!empty) return countOnly?1:grid;
-    const [r,c]=empty;
+  /* ---------- 求解器（回溯，求一个解） ---------- */
+  // 成功填满返回 true 并原地填好网格；无解返回 false
+  function solveGrid(grid, cfg){
+    let empty=-1;
+    for(let i=0;i<cfg.size*cfg.size;i++){ if(grid.flat()[i]===0){ empty=i; break; } }
+    if(empty===-1) return true;
+    const r=Math.floor(empty/cfg.size), c=empty%cfg.size;
     const used=new Set();
     for(let i=0;i<cfg.size;i++){
       if(grid[r][i]) used.add(grid[r][i]);
       if(grid[i][c]) used.add(grid[i][c]);
     }
-    const b=boxIndex(r,c,cfg);
+    const br0=Math.floor(r/cfg.bh)*cfg.bh, bc0=Math.floor(c/cfg.bw)*cfg.bw;
+    for(let i=0;i<cfg.bh;i++) for(let j=0;j<cfg.bw;j++){
+      const v=grid[br0+i][bc0+j]; if(v) used.add(v);
+    }
+    for(let n=1;n<=cfg.size;n++){
+      if(used.has(n)) continue;
+      grid[r][c]=n;
+      if(solveGrid(grid,cfg)) return true;
+      grid[r][c]=0;
+    }
+    return false;
+  }
+
+  /* ---------- 唯一解计数（带 limit 早停，避免卡死） ---------- */
+  function countSolutions(grid, cfg, limit){
+    limit = limit || 2;
+    let empty=-1;
+    for(let i=0;i<cfg.size*cfg.size;i++){ if(grid.flat()[i]===0){ empty=i; break; } }
+    if(empty===-1) return 1;
+    const r=Math.floor(empty/cfg.size), c=empty%cfg.size;
+    const used=new Set();
+    for(let i=0;i<cfg.size;i++){
+      if(grid[r][i]) used.add(grid[r][i]);
+      if(grid[i][c]) used.add(grid[i][c]);
+    }
     const br0=Math.floor(r/cfg.bh)*cfg.bh, bc0=Math.floor(c/cfg.bw)*cfg.bw;
     for(let i=0;i<cfg.bh;i++) for(let j=0;j<cfg.bw;j++){
       const v=grid[br0+i][bc0+j]; if(v) used.add(v);
@@ -202,20 +226,20 @@
     for(let n=1;n<=cfg.size;n++){
       if(used.has(n)) continue;
       grid[r][c]=n;
-      total += countOnly ? solveGrid(grid,cfg,true) : (solveGrid(grid,cfg,false)?1:0);
+      total += countSolutions(grid, cfg, limit);
       grid[r][c]=0;
-      if(countOnly && total>=2) break; // 唯一解检测早停
+      if(total>=limit) break;
     }
-    return countOnly?total:grid;
+    return total;
   }
 
   function genFull(cfg){
     const g=Array.from({length:cfg.size},()=>Array(cfg.size).fill(0));
-    solveGrid(g,cfg,false); // 从全0回溯生成一个完整解
-    // 打乱数字映射与行/列序以变化形态
-    const perm=[...Array(cfg.size+1).keys()].slice(1);
+    solveGrid(g,cfg); // 从全 0 回溯生成一个合法完整解（原地填好）
+    // 打乱数字映射以变化形态（perm[0] 未使用，只用 1..size）
+    const perm=[...Array(cfg.size+1).keys()];
     for(let i=perm.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[perm[i],perm[j]]=[perm[j],perm[i]];}
-    const g2=g.map(row=>row.map(v=>perm[v]));
+    const g2=g.map(row=>row.map(v=>v?perm[v]:0));
     return g2;
   }
 
@@ -228,20 +252,19 @@
     for(let r=0;r<cfg.size;r++)for(let c=0;c<cfg.size;c++)cells.push([r,c]);
     for(let i=cells.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[cells[i],cells[j]]=[cells[j],cells[i]];}
 
-    // 难度控制：决定最多挖多少个洞
-    const keep={ easy:.45, normal:.34, hard:.28 }[diff];
-    const maxRemoves=cfg.size*cfg.size-Math.round(cfg.size*cfg.size*keep);
+    // 难度控制：保留比例越高越简单
+    const keep={ easy:.55, normal:.45, hard:.36 }[diff];
+    const targetRemoves=Math.round(cfg.size*cfg.size*(1-keep));
 
-    // 逐步移除，确保每一步谜题仍然有唯一解
+    // 逐个挖洞：挖后仍保持唯一解才保留，否则填回
     let removed=0;
-    for(let i=0;i<cells.length&&removed<maxRemoves;i++){
+    for(let i=0;i<cells.length&&removed<targetRemoves;i++){
       const [r,c]=cells[i];
-      if(puzzle[r][c]===0)continue;
+      if(puzzle[r][c]===0) continue;
       puzzle[r][c]=0;
       const p=puzzle.map(row=>row.slice());
-      const cnt=solveGrid(p,cfg,true);
-      if(cnt===1){ removed++; }
-      else { puzzle[r][c]=solution[r][c]; }
+      if(countSolutions(p,cfg,2)===1){ removed++; }
+      else { puzzle[r][c]=solution[r][c]; } // 不唯一则填回
     }
 
     // 9x9 标准：至少 17 个给定
