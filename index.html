@@ -11,6 +11,7 @@
     --accent-soft:#e7efff; --giver:#3a4158; --user:#2f6fed;
     --err:#e84f4f; --ok:#2fbf8f; --cell:48px;
     --g1:#ffffff; --g2:#eef2fb; --g3:#dde6f6;
+    --blank:#f6f8fc; --blank-line:#b9c2d6;
   }
   *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
   html,body{margin:0;padding:0;}
@@ -54,6 +55,10 @@
     background:var(--g1); border:1px solid var(--line); color:var(--ink);
   }
   .cell.giver{ color:var(--giver); }
+  /* user-filled cell (non-given with a value): blue number */
+  .cell.user{ color:var(--user); }
+  /* empty editable cell (non-given, no value): shaded + dashed to stand out */
+  .cell.blank{ background:var(--blank); border:1px dashed var(--blank-line);}
   .cell .ghost{ font-size:11px; color:var(--muted); font-weight:600; line-height:1; }
   .cell.hl{ background:var(--accent-soft);}
   .cell.sel{ background:#cfe0ff; outline:2px solid var(--accent); outline-offset:-2px;}
@@ -339,7 +344,8 @@
         // 数字映射
         const val=values[r][c];
         if(given[r][c]){ d.classList.add('giver'); if(val) d.textContent=val; }
-        else if(val){ d.textContent=val; }
+        else if(val){ d.classList.add('user'); d.textContent=val; }
+        else { d.classList.add('blank'); }
         d.addEventListener('click',()=>onCellClick(r,c));
         boardEl.appendChild(d);
       }
@@ -433,36 +439,66 @@
   function checkWin(){
     if(state.finished) return;
     const cfg=state.cfg;
+    // Win condition: fully filled AND no conflicts (rows/cols/boxes all valid).
+    // Any valid solution counts as a win, not just the reference solution.
     for(let r=0;r<cfg.size;r++)for(let c=0;c<cfg.size;c++){
-      if(state.values[r][c]!==state.solution[r][c]){ state.finished=false; return; }
+      if(state.values[r][c]===0) return;
+    }
+    // Verify no conflicts
+    for(let r=0;r<cfg.size;r++)for(let c=0;c<cfg.size;c++){
+      const v=state.values[r][c];
+      for(let i=0;i<cfg.size;i++){
+        if(i!==c && state.values[r][i]===v){ return; }
+        if(i!==r && state.values[i][c]===v){ return; }
+      }
+      const br0=Math.floor(r/cfg.bh)*cfg.bh, bc0=Math.floor(c/cfg.bw)*cfg.bw;
+      for(let i=0;i<cfg.bh;i++)for(let j=0;j<cfg.bw;j++){
+        const rr=br0+i, cc=bc0+j;
+        if(rr!==r && cc!==c && state.values[rr][cc]===v){ return; }
+      }
     }
     state.finished=true; clearInterval(state.tick);
     state.sel=null;
     document.getElementById('ovTime').textContent=fmtTime(state.seconds);
     document.getElementById('ovMoves').textContent=state.undo.length;
     overlay.classList.add('show');
-    setMsg('🎉 全部正确！','ok');
+    setMsg('全部正确，完成！','ok');
   }
 
+  /* 数独"错误"的唯一标准：同一行/列/宫出现重复数字。
+     只要某格数字没有冲突，就算它不等于标准解，也不算错。 */
   function check(){
     if(state.finished){ setMsg('已完成 ✔','ok'); return; }
-    const cfg=state.cfg; let wrong=0, empty=0;
+    const cfg=state.cfg;
+    let empty=0;
+    const isErr=Array.from({length:cfg.size},()=>Array(cfg.size).fill(false));
+    let wrongCells=0;
+    // 逐单元统计：某格若与其同 行/列/宫 的其它格重复，则标记这些格为错误
     for(let r=0;r<cfg.size;r++)for(let c=0;c<cfg.size;c++){
       const v=state.values[r][c];
       if(v===0){ empty++; continue; }
-      if(v!==state.solution[r][c] || isConflicting(r,c)) wrong++;
-    }
-    if(empty===0 && wrong===0){ setMsg('全部正确，即将完成','ok'); checkWin(); }
-    else if(wrong>0){ setMsg('发现 '+wrong+' 处错误，请检查','err'); }
-    else { setMsg('还没有错误，已填 '+ (cfg.size*cfg.size-empty) +'/'+(cfg.size*cfg.size),'ok'); }
-    // 高亮错误
-    if(wrong>0){
-      boardEl.querySelectorAll('.cell').forEach(d=>d.classList.remove('err'));
-      for(let r=0;r<cfg.size;r++)for(let c=0;c<cfg.size;c++){
-        const v=state.values[r][c];
-        if(v!==0 && (v!==state.solution[r][c]||isConflicting(r,c))) cellAt(r,c).classList.add('err');
+      // 行冲突
+      for(let i=0;i<cfg.size;i++){ if(i!==c && state.values[r][i]===v){ isErr[r][c]=true; isErr[r][i]=true; } }
+      // 列冲突
+      for(let i=0;i<cfg.size;i++){ if(i!==r && state.values[i][c]===v){ isErr[r][c]=true; isErr[i][c]=true; } }
+      // 宫冲突
+      const br0=Math.floor(r/cfg.bh)*cfg.bh, bc0=Math.floor(c/cfg.bw)*cfg.bw;
+      for(let i=0;i<cfg.bh;i++)for(let j=0;j<cfg.bw;j++){
+        const rr=br0+i, cc=bc0+j;
+        if(rr===r && cc===c) continue;
+        if(state.values[rr][cc]===v){ isErr[r][c]=true; isErr[rr][cc]=true; }
       }
     }
+    for(let r=0;r<cfg.size;r++)for(let c=0;c<cfg.size;c++) if(isErr[r][c]) wrongCells++;
+    // 清除旧错误高亮
+    boardEl.querySelectorAll('.cell').forEach(d=>d.classList.remove('err'));
+    if(wrongCells>0){
+      for(let r=0;r<cfg.size;r++)for(let c=0;c<cfg.size;c++) if(isErr[r][c]) cellAt(r,c).classList.add('err');
+      setMsg('发现 '+wrongCells+' 个数字冲突，请检查','err');
+      return;
+    }
+    if(empty===0){ setMsg('全部正确，即将完成','ok'); checkWin(); return; }
+    setMsg('没有冲突，已填 '+(cfg.size*cfg.size-empty)+'/'+(cfg.size*cfg.size),'ok');
   }
 
   function hint(){
@@ -490,9 +526,12 @@
     // 高亮
     for(let r=0;r<cfg.size;r++)for(let c=0;c<cfg.size;c++){
       const d=cellAt(r,c);
-      d.classList.remove('hl','sel','same','peer','win');
+      d.classList.remove('hl','sel','same','peer','win','blank','user');
       d.textContent=state.values[r][c]||'';
-      if(state.given[r][c]) d.classList.add('giver'); else d.classList.remove('giver');
+      if(state.given[r][c]) d.classList.add('giver'); else {
+        d.classList.remove('giver');
+        if(state.values[r][c]) d.classList.add('user'); else d.classList.add('blank');
+      }
       if(state.finished){ d.classList.add('win'); continue; }
       if(sel){
         if(r===sel.r&&c===sel.c) d.classList.add('sel');
